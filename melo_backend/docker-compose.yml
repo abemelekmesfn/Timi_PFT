@@ -1,0 +1,21 @@
+services:
+  db:
+    image: postgres:16
+    container_name: melo-postgres
+    restart: unless-stopped
+    environment:
+      POSTGRES_DB: melo_db
+      POSTGRES_USER: melo_user
+      POSTGRES_PASSWORD: local_dev_password
+    ports:
+      - "5434:5432"
+    volumes:
+      - melo_postgres_data:/var/lib/postgresql/data
+    healthcheck:
+      test: ["CMD-SHELL", "pg_isready -U melo_user -d melo_db"]
+      interval: 5s
+      timeout: 5s
+      retries: 5
+
+volumes:
+  melo_postgres_data:
