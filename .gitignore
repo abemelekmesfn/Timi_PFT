@@ -1,0 +1,18 @@
+# Environment files
+.env
+.env.*
+!.env.example
+
+# Python / Django
+__pycache__/
+*.py[cod]
+venv/
+.venv/
+staticfiles/
+db.sqlite3
+.pytest_cache/
+.coverage
+
+# OS / Editor
+.DS_Store
+Thumbs.db
