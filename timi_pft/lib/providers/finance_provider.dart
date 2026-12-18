@@ -1,6 +1,7 @@
 import 'package:flutter/material.dart';
 import 'package:dio/dio.dart';
 
+import '../core/network/api_client.dart';
 import '../data/services/finance_service.dart';
 import '../data/models/wallet_model.dart';
 import '../data/models/transaction_model.dart';
@@ -18,8 +19,10 @@ class FinanceProvider extends ChangeNotifier {
 
   bool isLoading = false;
   String? errorMessage;
+  int _sessionEpoch = 0;
 
   void clear() {
+    _sessionEpoch++;
     wallets = [];
     transactions = [];
     categories = [];
@@ -32,6 +35,7 @@ class FinanceProvider extends ChangeNotifier {
   }
 
   Future<void> loadAll() async {
+    final epoch = _sessionEpoch;
     isLoading = true;
     errorMessage = null;
     notifyListeners();
@@ -43,6 +47,8 @@ class FinanceProvider extends ChangeNotifier {
         _service.getTransactions(),
         _service.getCategories(),
       ]);
+
+      if (epoch != _sessionEpoch) return;
 
       final dashboard = results[0] as Map<String, dynamic>;
 
@@ -56,12 +62,16 @@ class FinanceProvider extends ChangeNotifier {
       transactions = results[2] as List<TransactionModel>;
       categories = results[3] as List<Map<String, dynamic>>;
     } on DioException catch (e) {
-      errorMessage = _extractError(e);
+      if (epoch != _sessionEpoch) return;
+      errorMessage = ApiClient.extractErrorMessage(e);
     } catch (e) {
+      if (epoch != _sessionEpoch) return;
       errorMessage = 'Unable to load financial information: $e';
     } finally {
-      isLoading = false;
-      notifyListeners();
+      if (epoch == _sessionEpoch) {
+        isLoading = false;
+        notifyListeners();
+      }
     }
   }
 
@@ -71,6 +81,7 @@ class FinanceProvider extends ChangeNotifier {
     required double openingBalance,
     String provider = '',
   }) async {
+    final epoch = _sessionEpoch;
     errorMessage = null;
 
     try {
@@ -81,13 +92,16 @@ class FinanceProvider extends ChangeNotifier {
         provider: provider,
       );
 
+      if (epoch != _sessionEpoch) return false;
       await loadAll();
       return true;
     } on DioException catch (e) {
-      errorMessage = _extractError(e);
+      if (epoch != _sessionEpoch) return false;
+      errorMessage = ApiClient.extractErrorMessage(e);
       notifyListeners();
       return false;
     } catch (e) {
+      if (epoch != _sessionEpoch) return false;
       errorMessage = 'Unable to create wallet: $e';
       notifyListeners();
       return false;
@@ -101,6 +115,7 @@ class FinanceProvider extends ChangeNotifier {
     required String description,
     String? categoryId,
   }) async {
+    final epoch = _sessionEpoch;
     errorMessage = null;
 
     try {
@@ -112,13 +127,16 @@ class FinanceProvider extends ChangeNotifier {
         categoryId: categoryId,
       );
 
+      if (epoch != _sessionEpoch) return false;
       await loadAll();
       return true;
     } on DioException catch (e) {
-      errorMessage = _extractError(e);
+      if (epoch != _sessionEpoch) return false;
+      errorMessage = ApiClient.extractErrorMessage(e);
       notifyListeners();
       return false;
     } catch (e) {
+      if (epoch != _sessionEpoch) return false;
       errorMessage = 'Unable to save transaction: $e';
       notifyListeners();
       return false;
@@ -131,6 +149,7 @@ class FinanceProvider extends ChangeNotifier {
     required double amount,
     required String description,
   }) async {
+    final epoch = _sessionEpoch;
     errorMessage = null;
 
     try {
@@ -141,37 +160,19 @@ class FinanceProvider extends ChangeNotifier {
         description: description,
       );
 
+      if (epoch != _sessionEpoch) return false;
       await loadAll();
       return true;
     } on DioException catch (e) {
-      errorMessage = _extractError(e);
+      if (epoch != _sessionEpoch) return false;
+      errorMessage = ApiClient.extractErrorMessage(e);
       notifyListeners();
       return false;
     } catch (e) {
+      if (epoch != _sessionEpoch) return false;
       errorMessage = 'Unable to complete transfer: $e';
       notifyListeners();
       return false;
     }
-  }
-
-  String _extractError(DioException error) {
-    final data = error.response?.data;
-
-    if (data is Map) {
-      if (data['detail'] != null) {
-        return data['detail'].toString();
-      }
-
-      for (final value in data.values) {
-        if (value is List && value.isNotEmpty) {
-          return value.first.toString();
-        }
-        if (value is String && value.isNotEmpty) {
-          return value;
-        }
-      }
-    }
-
-    return 'Unable to connect to Timi_PFT server.';
   }
 }

@@ -51,7 +51,12 @@ class AuthProvider extends ChangeNotifier {
       isAuthenticated = true;
       return true;
     } on DioException catch (e) {
-      errorMessage = _extractError(e);
+      errorMessage = ApiClient.extractErrorMessage(
+        e,
+        connectionMessage:
+            'Unable to reach Timi_PFT server. Check your internet connection or that the backend is running.',
+        defaultMessage: 'Unable to connect. Check your connection and try again.',
+      );
       return false;
     } catch (_) {
       errorMessage = 'Something went wrong. Please try again.';
@@ -83,7 +88,12 @@ class AuthProvider extends ChangeNotifier {
       isAuthenticated = true;
       return true;
     } on DioException catch (e) {
-      errorMessage = _extractError(e);
+      errorMessage = ApiClient.extractErrorMessage(
+        e,
+        connectionMessage:
+            'Unable to reach Timi_PFT server. Check your internet connection or that the backend is running.',
+        defaultMessage: 'Unable to connect. Check your connection and try again.',
+      );
       return false;
     } catch (_) {
       errorMessage = 'Registration failed. Please try again.';
@@ -100,33 +110,5 @@ class AuthProvider extends ChangeNotifier {
     errorMessage = null;
     _onLoggedOut?.call();
     notifyListeners();
-  }
-
-  String _extractError(DioException error) {
-    final data = error.response?.data;
-
-    if (data is Map) {
-      if (data['detail'] != null) {
-        return data['detail'].toString();
-      }
-
-      for (final value in data.values) {
-        if (value is List && value.isNotEmpty) {
-          return value.first.toString();
-        }
-        if (value is String && value.isNotEmpty) {
-          return value;
-        }
-      }
-    }
-
-    if (error.type == DioExceptionType.connectionTimeout ||
-        error.type == DioExceptionType.receiveTimeout ||
-        error.type == DioExceptionType.sendTimeout ||
-        error.type == DioExceptionType.connectionError) {
-      return 'Unable to reach Timi_PFT server. Check that the backend is running.';
-    }
-
-    return 'Unable to connect. Check your connection and try again.';
   }
 }

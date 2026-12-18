@@ -25,11 +25,63 @@ class ApiClient {
   static final String baseUrl = normalizeBaseUrl(_rawBaseUrl);
 
   static String normalizeBaseUrl(String rawUrl) {
-    final trimmed = rawUrl.trim();
+    var trimmed = rawUrl.trim();
     if (trimmed.isEmpty) {
       return 'http://127.0.0.1:8001/api/';
     }
+
+    // Collapse accidental repeated schemes such as "https://https://host/...".
+    final duplicateScheme = RegExp(
+      r'^(?:https?://)+(https?://)',
+      caseSensitive: false,
+    );
+    trimmed = trimmed.replaceFirstMapped(duplicateScheme, (m) => m.group(1)!);
+
     return trimmed.endsWith('/') ? trimmed : '$trimmed/';
+  }
+
+  static String extractErrorMessage(
+    DioException error, {
+    String timeoutMessage =
+        'Timi_PFT server timed out. If it just woke up, please try again.',
+    String connectionMessage =
+        'Unable to reach Timi_PFT server. Check your internet connection and server URL.',
+    String defaultMessage =
+        'Unable to connect to Timi_PFT server. Please try again.',
+  }) {
+    final data = error.response?.data;
+
+    if (data is Map) {
+      if (data['detail'] != null) {
+        return data['detail'].toString();
+      }
+
+      for (final value in data.values) {
+        if (value is List && value.isNotEmpty) {
+          return value.first.toString();
+        }
+        if (value is String && value.isNotEmpty) {
+          return value;
+        }
+      }
+    }
+
+    final statusCode = error.response?.statusCode;
+    if (statusCode != null && statusCode >= 500) {
+      return 'Timi_PFT server returned an error (HTTP $statusCode). Please try again shortly.';
+    }
+
+    if (error.type == DioExceptionType.connectionTimeout ||
+        error.type == DioExceptionType.receiveTimeout ||
+        error.type == DioExceptionType.sendTimeout) {
+      return timeoutMessage;
+    }
+
+    if (error.type == DioExceptionType.connectionError) {
+      return connectionMessage;
+    }
+
+    return defaultMessage;
   }
 
   static BaseOptions _buildBaseOptions() {
