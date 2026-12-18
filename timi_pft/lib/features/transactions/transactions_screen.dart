@@ -6,6 +6,7 @@ import '../../core/constants/app_colors.dart';
 import '../../core/utils/currency_formatter.dart';
 import '../../core/widgets/melo_motion.dart';
 import '../../core/widgets/transaction_tile.dart';
+import '../../data/models/transfer_model.dart';
 import '../../providers/finance_provider.dart';
 
 class TransactionsScreen extends StatefulWidget {
@@ -23,22 +24,29 @@ class _TransactionsScreenState extends State<TransactionsScreen> {
     (key: 'expense', label: 'Expenses'),
     (key: 'income', label: 'Income'),
     (key: 'opening', label: 'Opening'),
+    (key: 'transfer', label: 'Transfers'),
   ];
 
   @override
   Widget build(BuildContext context) {
     final data = context.watch<FinanceProvider>();
+    final isTransferTab = _filter == 'transfer';
 
-    final filtered = _filter == 'all'
-        ? data.transactions
-        : data.transactions
-              .where((t) => t.transactionType == _filter)
-              .toList();
+    final filtered = isTransferTab
+        ? const []
+        : (_filter == 'all'
+              ? data.transactions
+              : data.transactions
+                    .where((t) => t.transactionType == _filter)
+                    .toList());
 
-    final filteredTotal = filtered.fold<double>(
-      0,
-      (sum, item) => sum + item.amount,
-    );
+    final transfers = isTransferTab ? data.transfers : const <TransferModel>[];
+
+    final filteredTotal = isTransferTab
+        ? transfers.fold<double>(0, (sum, item) => sum + item.totalDeducted)
+        : filtered.fold<double>(0, (sum, item) => sum + item.amount);
+    final entryCount = isTransferTab ? transfers.length : filtered.length;
+    final hasEntries = entryCount > 0;
 
     return Scaffold(
       appBar: AppBar(
@@ -110,7 +118,7 @@ class _TransactionsScreenState extends State<TransactionsScreen> {
               },
             ),
           ),
-          if (filtered.isNotEmpty)
+          if (hasEntries)
             Padding(
               padding: const EdgeInsets.fromLTRB(18, 10, 18, 4),
               child: Container(
@@ -126,7 +134,7 @@ class _TransactionsScreenState extends State<TransactionsScreen> {
                 child: Row(
                   children: [
                     Text(
-                      '${filtered.length} ${filtered.length == 1 ? 'entry' : 'entries'}',
+                      '$entryCount ${entryCount == 1 ? 'entry' : 'entries'}',
                       style: const TextStyle(
                         fontSize: 12.5,
                         fontWeight: FontWeight.w600,
@@ -146,7 +154,9 @@ class _TransactionsScreenState extends State<TransactionsScreen> {
               ),
             ),
           Expanded(
-            child: data.isLoading && data.transactions.isEmpty
+            child: data.isLoading &&
+                    data.transactions.isEmpty &&
+                    data.transfers.isEmpty
                 ? ListView.separated(
                     padding: const EdgeInsets.all(18),
                     itemCount: 5,
@@ -154,7 +164,9 @@ class _TransactionsScreenState extends State<TransactionsScreen> {
                     itemBuilder: (_, __) =>
                         const MeloShimmerBox(height: 76, borderRadius: 18),
                   )
-                : data.errorMessage != null && data.transactions.isEmpty
+                : data.errorMessage != null &&
+                      data.transactions.isEmpty &&
+                      data.transfers.isEmpty
                 ? Center(
                     child: Padding(
                       padding: const EdgeInsets.all(24),
@@ -165,7 +177,7 @@ class _TransactionsScreenState extends State<TransactionsScreen> {
                       ),
                     ),
                   )
-                : filtered.isEmpty
+                : !hasEntries
                 ? RefreshIndicator(
                     color: AppColors.primary,
                     onRefresh: data.loadAll,
@@ -190,6 +202,8 @@ class _TransactionsScreenState extends State<TransactionsScreen> {
                         Text(
                           _filter == 'all'
                               ? 'No transactions yet'
+                              : isTransferTab
+                              ? 'No transfers yet'
                               : 'No $_filter entries',
                           textAlign: TextAlign.center,
                           style: const TextStyle(
@@ -218,8 +232,15 @@ class _TransactionsScreenState extends State<TransactionsScreen> {
                       child: ListView.builder(
                         key: ValueKey(_filter),
                         padding: const EdgeInsets.fromLTRB(18, 10, 18, 100),
-                        itemCount: filtered.length,
+                        itemCount: entryCount,
                         itemBuilder: (context, index) {
+                          if (isTransferTab) {
+                            final transfer = transfers[index];
+                            return MeloReveal(
+                              delayMs: index < 8 ? index * 30 : 0,
+                              child: _TransferTile(transfer: transfer),
+                            );
+                          }
                           final item = filtered[index];
                           return MeloReveal(
                             delayMs: index < 8 ? index * 30 : 0,
@@ -233,6 +254,99 @@ class _TransactionsScreenState extends State<TransactionsScreen> {
                       ),
                     ),
                   ),
+          ),
+        ],
+      ),
+    );
+  }
+}
+
+class _TransferTile extends StatelessWidget {
+  final TransferModel transfer;
+
+  const _TransferTile({required this.transfer});
+
+  @override
+  Widget build(BuildContext context) {
+    final title = transfer.description.isNotEmpty
+        ? transfer.description
+        : '${transfer.fromWalletName} → ${transfer.toWalletName}';
+    final dateText = transfer.transferDate.toLocal().toString().substring(
+      0,
+      16,
+    );
+
+    return Container(
+      margin: const EdgeInsets.only(bottom: 10),
+      padding: const EdgeInsets.symmetric(horizontal: 14, vertical: 12),
+      decoration: BoxDecoration(
+        color: AppColors.surface,
+        borderRadius: BorderRadius.circular(18),
+        border: Border.all(color: AppColors.border),
+      ),
+      child: Row(
+        children: [
+          Container(
+            width: 44,
+            height: 44,
+            decoration: BoxDecoration(
+              color: AppColors.emeraldSoft,
+              borderRadius: BorderRadius.circular(14),
+            ),
+            child: const Icon(
+              Icons.swap_horiz_rounded,
+              color: AppColors.primary,
+              size: 21,
+            ),
+          ),
+          const SizedBox(width: 12),
+          Expanded(
+            child: Column(
+              crossAxisAlignment: CrossAxisAlignment.start,
+              children: [
+                Text(
+                  title,
+                  maxLines: 1,
+                  overflow: TextOverflow.ellipsis,
+                  style: const TextStyle(
+                    fontWeight: FontWeight.w600,
+                    fontSize: 14.5,
+                    color: AppColors.textPrimary,
+                  ),
+                ),
+                const SizedBox(height: 3),
+                Text(
+                  '${transfer.fromWalletName} → ${transfer.toWalletName} • $dateText',
+                  maxLines: 1,
+                  overflow: TextOverflow.ellipsis,
+                  style: const TextStyle(
+                    fontSize: 12,
+                    color: AppColors.textSecondary,
+                  ),
+                ),
+              ],
+            ),
+          ),
+          const SizedBox(width: 8),
+          Column(
+            crossAxisAlignment: CrossAxisAlignment.end,
+            children: [
+              Text(
+                CurrencyFormatter.format(transfer.amount),
+                style: AppTheme.monoStyle(fontSize: 14, color: AppColors.black),
+              ),
+              if (transfer.fee > 0) ...[
+                const SizedBox(height: 2),
+                Text(
+                  'Fee ${CurrencyFormatter.format(transfer.fee)}',
+                  style: const TextStyle(
+                    fontSize: 11,
+                    fontWeight: FontWeight.w600,
+                    color: AppColors.expense,
+                  ),
+                ),
+              ],
+            ],
           ),
         ],
       ),

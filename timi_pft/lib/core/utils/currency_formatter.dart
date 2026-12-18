@@ -8,4 +8,11 @@ class CurrencyFormatter {
   static String format(num amount) {
     return 'ETB ${_formatter.format(amount)}';
   }
+
+  static String formatEditable(double amount) {
+    if (amount == amount.roundToDouble()) {
+      return amount.toInt().toString();
+    }
+    return amount.toStringAsFixed(2);
+  }
 }

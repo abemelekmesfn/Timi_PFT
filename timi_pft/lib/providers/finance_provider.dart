@@ -5,12 +5,14 @@ import '../core/network/api_client.dart';
 import '../data/services/finance_service.dart';
 import '../data/models/wallet_model.dart';
 import '../data/models/transaction_model.dart';
+import '../data/models/transfer_model.dart';
 
 class FinanceProvider extends ChangeNotifier {
   final FinanceService _service = FinanceService();
 
   List<WalletModel> wallets = [];
   List<TransactionModel> transactions = [];
+  List<TransferModel> transfers = [];
   List<Map<String, dynamic>> categories = [];
 
   double totalBalance = 0;
@@ -25,6 +27,7 @@ class FinanceProvider extends ChangeNotifier {
     _sessionEpoch++;
     wallets = [];
     transactions = [];
+    transfers = [];
     categories = [];
     totalBalance = 0;
     totalIncome = 0;
@@ -32,6 +35,19 @@ class FinanceProvider extends ChangeNotifier {
     isLoading = false;
     errorMessage = null;
     notifyListeners();
+  }
+
+  double? lastTransferFee({
+    required String fromWalletId,
+    required String toWalletId,
+  }) {
+    for (final transfer in transfers) {
+      if (transfer.fromWalletId == fromWalletId &&
+          transfer.toWalletId == toWalletId) {
+        return transfer.fee;
+      }
+    }
+    return null;
   }
 
   Future<void> loadAll() async {
@@ -45,6 +61,7 @@ class FinanceProvider extends ChangeNotifier {
         _service.getDashboard(),
         _service.getWallets(),
         _service.getTransactions(),
+        _service.getTransfers(),
         _service.getCategories(),
       ]);
 
@@ -60,7 +77,8 @@ class FinanceProvider extends ChangeNotifier {
 
       wallets = results[1] as List<WalletModel>;
       transactions = results[2] as List<TransactionModel>;
-      categories = results[3] as List<Map<String, dynamic>>;
+      transfers = results[3] as List<TransferModel>;
+      categories = results[4] as List<Map<String, dynamic>>;
     } on DioException catch (e) {
       if (epoch != _sessionEpoch) return;
       errorMessage = ApiClient.extractErrorMessage(e);
@@ -108,6 +126,66 @@ class FinanceProvider extends ChangeNotifier {
     }
   }
 
+  Future<bool> updateWallet({
+    required String walletId,
+    required String name,
+    required String walletType,
+    required String provider,
+    required bool isActive,
+    double? openingBalance,
+  }) async {
+    final epoch = _sessionEpoch;
+    errorMessage = null;
+
+    try {
+      await _service.updateWallet(
+        walletId: walletId,
+        name: name,
+        walletType: walletType,
+        provider: provider,
+        isActive: isActive,
+        openingBalance: openingBalance,
+      );
+
+      if (epoch != _sessionEpoch) return false;
+      await loadAll();
+      return true;
+    } on DioException catch (e) {
+      if (epoch != _sessionEpoch) return false;
+      errorMessage = ApiClient.extractErrorMessage(e);
+      notifyListeners();
+      return false;
+    } catch (e) {
+      if (epoch != _sessionEpoch) return false;
+      errorMessage = 'Unable to update wallet: $e';
+      notifyListeners();
+      return false;
+    }
+  }
+
+  Future<bool> deleteWallet(String walletId) async {
+    final epoch = _sessionEpoch;
+    errorMessage = null;
+
+    try {
+      await _service.deleteWallet(walletId);
+
+      if (epoch != _sessionEpoch) return false;
+      await loadAll();
+      return true;
+    } on DioException catch (e) {
+      if (epoch != _sessionEpoch) return false;
+      errorMessage = ApiClient.extractErrorMessage(e);
+      notifyListeners();
+      return false;
+    } catch (e) {
+      if (epoch != _sessionEpoch) return false;
+      errorMessage = 'Unable to delete wallet: $e';
+      notifyListeners();
+      return false;
+    }
+  }
+
   Future<bool> addTransaction({
     required String walletId,
     required String type,
@@ -147,6 +225,7 @@ class FinanceProvider extends ChangeNotifier {
     required String fromWalletId,
     required String toWalletId,
     required double amount,
+    double fee = 0,
     required String description,
   }) async {
     final epoch = _sessionEpoch;
@@ -157,6 +236,7 @@ class FinanceProvider extends ChangeNotifier {
         fromWalletId: fromWalletId,
         toWalletId: toWalletId,
         amount: amount,
+        fee: fee,
         description: description,
       );
 

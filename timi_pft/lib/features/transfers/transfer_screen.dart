@@ -17,28 +17,75 @@ class TransferScreen extends StatefulWidget {
 class _TransferScreenState extends State<TransferScreen> {
   final _formKey = GlobalKey<FormState>();
   final _amount = TextEditingController();
+  final _fee = TextEditingController();
   final _description = TextEditingController();
 
   String? _fromWallet;
   String? _toWallet;
+  double? _previousPairFee;
   bool _saving = false;
 
   @override
   void dispose() {
     _amount.dispose();
+    _fee.dispose();
     _description.dispose();
     super.dispose();
+  }
+
+  void _syncPairFee() {
+    if (_fromWallet == null ||
+        _toWallet == null ||
+        _fromWallet == _toWallet) {
+      _previousPairFee = null;
+      _fee.text = '';
+      return;
+    }
+
+    final priorFee = context.read<FinanceProvider>().lastTransferFee(
+      fromWalletId: _fromWallet!,
+      toWalletId: _toWallet!,
+    );
+    _previousPairFee = priorFee;
+    _fee.text = priorFee != null
+        ? CurrencyFormatter.formatEditable(priorFee)
+        : '';
+  }
+
+  double _parseFeeOrZero() {
+    final text = _fee.text.trim();
+    if (text.isEmpty) return 0;
+    return double.tryParse(text) ?? 0;
   }
 
   Future<void> _transfer() async {
     if (!_formKey.currentState!.validate()) return;
 
+    final amount = double.parse(_amount.text.trim());
+    final fee = _parseFeeOrZero();
+
+    final finance = context.read<FinanceProvider>();
+    final sourceWallet = finance.wallets
+        .where((w) => w.id == _fromWallet)
+        .firstOrNull;
+    if (sourceWallet != null && (amount + fee) > sourceWallet.balance) {
+      ScaffoldMessenger.of(context).showSnackBar(
+        SnackBar(
+          content: Text(
+            'Total (${CurrencyFormatter.format(amount + fee)}) exceeds balance in ${sourceWallet.name}.',
+          ),
+        ),
+      );
+      return;
+    }
+
     setState(() => _saving = true);
 
-    final success = await context.read<FinanceProvider>().transferMoney(
+    final success = await finance.transferMoney(
       fromWalletId: _fromWallet!,
       toWalletId: _toWallet!,
-      amount: double.parse(_amount.text),
+      amount: amount,
+      fee: fee,
       description: _description.text.trim(),
     );
 
@@ -52,7 +99,7 @@ class _TransferScreenState extends State<TransferScreen> {
         const SnackBar(content: Text('Transfer completed successfully.')),
       );
     } else {
-      final error = context.read<FinanceProvider>().errorMessage;
+      final error = finance.errorMessage;
       ScaffoldMessenger.of(
         context,
       ).showSnackBar(SnackBar(content: Text(error ?? 'Transfer failed.')));
@@ -67,6 +114,12 @@ class _TransferScreenState extends State<TransferScreen> {
     final sourceWallet = _fromWallet == null
         ? null
         : wallets.where((w) => w.id == _fromWallet).firstOrNull;
+
+    final parsedAmount = double.tryParse(_amount.text.trim()) ?? 0;
+    final parsedFee = _parseFeeOrZero();
+    final totalDeducted = parsedAmount + parsedFee;
+    final exceedsBalance =
+        sourceWallet != null && totalDeducted > sourceWallet.balance;
 
     return Scaffold(
       appBar: AppBar(title: const Text('Transfer money')),
@@ -166,6 +219,7 @@ class _TransferScreenState extends State<TransferScreen> {
                       }).toList(),
                       onChanged: (value) => setState(() {
                         _fromWallet = value;
+                        _syncPairFee();
                       }),
                       validator: (v) =>
                           v == null ? 'Select source wallet' : null,
@@ -190,6 +244,7 @@ class _TransferScreenState extends State<TransferScreen> {
                       }).toList(),
                       onChanged: (value) => setState(() {
                         _toWallet = value;
+                        _syncPairFee();
                       }),
                       validator: (v) {
                         if (v == null) return 'Select destination wallet';
@@ -208,13 +263,14 @@ class _TransferScreenState extends State<TransferScreen> {
                         decimal: true,
                       ),
                       style: AppTheme.monoStyle(fontSize: 17),
+                      onChanged: (_) => setState(() {}),
                       decoration: const InputDecoration(
                         labelText: 'Amount',
                         prefixText: 'ETB ',
                         prefixIcon: Icon(Icons.payments_outlined),
                       ),
                       validator: (v) {
-                        final amount = double.tryParse(v ?? '');
+                        final amount = double.tryParse((v ?? '').trim());
 
                         if (amount == null || !amount.isFinite || amount <= 0) {
                           return 'Enter a valid amount';
@@ -223,6 +279,87 @@ class _TransferScreenState extends State<TransferScreen> {
                         return null;
                       },
                     ),
+
+                    const SizedBox(height: 16),
+
+                    TextFormField(
+                      controller: _fee,
+                      keyboardType: const TextInputType.numberWithOptions(
+                        decimal: true,
+                      ),
+                      style: AppTheme.monoStyle(fontSize: 16),
+                      onChanged: (_) => setState(() {}),
+                      decoration: InputDecoration(
+                        labelText: 'Transfer fee (deducted from source)',
+                        hintText: _previousPairFee != null
+                            ? CurrencyFormatter.formatEditable(
+                                _previousPairFee!,
+                              )
+                            : '0.00',
+                        helperText: _previousPairFee != null
+                            ? 'Pre-filled from last transfer between these wallets — edit anytime.'
+                            : 'Leave blank or enter 0 if there is no fee.',
+                        helperMaxLines: 2,
+                        prefixText: 'ETB ',
+                        prefixIcon: const Icon(Icons.receipt_long_outlined),
+                      ),
+                      validator: (v) {
+                        final text = (v ?? '').trim();
+                        if (text.isEmpty) return null;
+                        final fee = double.tryParse(text);
+                        if (fee == null || !fee.isFinite || fee < 0) {
+                          return 'Enter a valid fee (0 or more)';
+                        }
+                        return null;
+                      },
+                    ),
+
+                    if (sourceWallet != null &&
+                        (parsedAmount > 0 || parsedFee > 0)) ...[
+                      const SizedBox(height: 14),
+                      Container(
+                        padding: const EdgeInsets.symmetric(
+                          horizontal: 14,
+                          vertical: 11,
+                        ),
+                        decoration: BoxDecoration(
+                          color: exceedsBalance
+                              ? const Color(0xFFFFF1F2)
+                              : AppColors.emeraldSoft,
+                          borderRadius: BorderRadius.circular(14),
+                          border: Border.all(
+                            color: exceedsBalance
+                                ? const Color(0xFFFCA5A5)
+                                : AppColors.emeraldBorder,
+                          ),
+                        ),
+                        child: Row(
+                          children: [
+                            Expanded(
+                              child: Text(
+                                'Total deducted from ${sourceWallet.name}',
+                                style: TextStyle(
+                                  fontSize: 12.5,
+                                  fontWeight: FontWeight.w600,
+                                  color: exceedsBalance
+                                      ? AppColors.expense
+                                      : AppColors.primary,
+                                ),
+                              ),
+                            ),
+                            Text(
+                              CurrencyFormatter.format(totalDeducted),
+                              style: AppTheme.monoStyle(
+                                fontSize: 13.5,
+                                color: exceedsBalance
+                                    ? AppColors.expense
+                                    : AppColors.primary,
+                              ),
+                            ),
+                          ],
+                        ),
+                      ),
+                    ],
 
                     const SizedBox(height: 16),
 

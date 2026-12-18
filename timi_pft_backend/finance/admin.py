@@ -42,5 +42,6 @@ class TransferAdmin(admin.ModelAdmin):
         'from_wallet',
         'to_wallet',
         'amount',
+        'fee',
         'transfer_date',
     )

@@ -1,4 +1,5 @@
 
+from decimal import Decimal
 import uuid
 
 from django.conf import settings
@@ -170,7 +171,14 @@ class Transfer(models.Model):
     amount = models.DecimalField(
         max_digits=14,
         decimal_places=2,
-        validators=[MinValueValidator(0.01)]
+        validators=[MinValueValidator(Decimal('0.01'))]
+    )
+
+    fee = models.DecimalField(
+        max_digits=14,
+        decimal_places=2,
+        default=Decimal('0.00'),
+        validators=[MinValueValidator(Decimal('0.00'))]
     )
 
     description = models.CharField(max_length=255, blank=True)
@@ -179,6 +187,11 @@ class Transfer(models.Model):
 
     class Meta:
         ordering = ['-transfer_date', '-created_at']
+        indexes = [
+            models.Index(
+                fields=['user', 'from_wallet', 'to_wallet', '-transfer_date', '-created_at']
+            ),
+        ]
 
     def __str__(self):
         return f'{self.from_wallet} -> {self.to_wallet}'

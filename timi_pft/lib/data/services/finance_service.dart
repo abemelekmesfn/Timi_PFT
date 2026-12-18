@@ -1,6 +1,7 @@
 import '../../core/network/api_client.dart';
 import '../models/wallet_model.dart';
 import '../models/transaction_model.dart';
+import '../models/transfer_model.dart';
 
 class FinanceService {
   Future<Map<String, dynamic>> getDashboard() async {
@@ -25,6 +26,14 @@ class FinanceService {
     }).toList();
   }
 
+  Future<List<TransferModel>> getTransfers() async {
+    final response = await ApiClient.dio.get('finance/transfers/');
+
+    return _extractResults(response.data).map((item) {
+      return TransferModel.fromJson(Map<String, dynamic>.from(item));
+    }).toList();
+  }
+
   Future<void> createWallet({
     required String name,
     required String walletType,
@@ -41,6 +50,32 @@ class FinanceService {
         'opening_balance': openingBalance.toStringAsFixed(2),
       },
     );
+  }
+
+  Future<void> updateWallet({
+    required String walletId,
+    required String name,
+    required String walletType,
+    required String provider,
+    required bool isActive,
+    double? openingBalance,
+  }) async {
+    final data = <String, dynamic>{
+      'name': name,
+      'wallet_type': walletType,
+      'provider': provider,
+      'is_active': isActive,
+    };
+
+    if (openingBalance != null) {
+      data['opening_balance'] = openingBalance.toStringAsFixed(2);
+    }
+
+    await ApiClient.dio.patch('finance/wallets/$walletId/', data: data);
+  }
+
+  Future<void> deleteWallet(String walletId) async {
+    await ApiClient.dio.delete('finance/wallets/$walletId/');
   }
 
   Future<void> createTransaction({
@@ -67,6 +102,7 @@ class FinanceService {
     required String fromWalletId,
     required String toWalletId,
     required double amount,
+    double fee = 0,
     required String description,
   }) async {
     await ApiClient.dio.post(
@@ -75,6 +111,7 @@ class FinanceService {
         'from_wallet': fromWalletId,
         'to_wallet': toWalletId,
         'amount': amount.toStringAsFixed(2),
+        'fee': fee.toStringAsFixed(2),
         'description': description,
         'transfer_date': DateTime.now().toUtc().toIso8601String(),
       },

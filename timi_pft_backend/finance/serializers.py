@@ -2,6 +2,8 @@
 from decimal import Decimal
 
 from django.db import transaction as db_transaction
+from django.db.models import Sum
+from django.db.models.functions import Coalesce
 from rest_framework import serializers
 
 from .models import Wallet, Category, Transaction, Transfer
@@ -12,9 +14,7 @@ class WalletSerializer(serializers.ModelSerializer):
     opening_balance = serializers.DecimalField(
         max_digits=14,
         decimal_places=2,
-        write_only=True,
         required=False,
-        default=Decimal('0.00'),
         min_value=Decimal('0.00')
     )
 
@@ -36,8 +36,6 @@ class WalletSerializer(serializers.ModelSerializer):
         read_only_fields = ['id', 'balance', 'created_at']
 
     def validate(self, attrs):
-        request = self.context['request']
-
         if attrs.get('currency', 'ETB') != 'ETB':
             raise serializers.ValidationError(
                 'Timi_PFT currently supports ETB wallets only.'
@@ -45,9 +43,22 @@ class WalletSerializer(serializers.ModelSerializer):
 
         return attrs
 
+    def _opening_balance_total(self, wallet):
+        return wallet.transactions.filter(
+            transaction_type=Transaction.TransactionType.OPENING
+        ).aggregate(
+            total=Coalesce(Sum('amount'), Decimal('0.00'))
+        )['total']
+
+    def to_representation(self, instance):
+        # Serialize opening_balance from the OPENING transaction without storing a duplicate column.
+        opening_total = self._opening_balance_total(instance)
+        instance.opening_balance = opening_total
+        return super().to_representation(instance)
+
     @db_transaction.atomic
     def create(self, validated_data):
-        opening_balance = validated_data.pop('opening_balance')
+        opening_balance = validated_data.pop('opening_balance', Decimal('0.00'))
 
         wallet = Wallet.objects.create(**validated_data)
 
@@ -60,6 +71,50 @@ class WalletSerializer(serializers.ModelSerializer):
                 description='Initial wallet balance',
                 transaction_date=wallet.created_at,
             )
+
+        return wallet
+
+    @db_transaction.atomic
+    def update(self, instance, validated_data):
+        has_opening_update = 'opening_balance' in validated_data
+        new_opening = validated_data.pop('opening_balance', None)
+
+        wallet = Wallet.objects.select_for_update().get(id=instance.id)
+        for attr, value in validated_data.items():
+            setattr(wallet, attr, value)
+        wallet.save()
+
+        if has_opening_update:
+            old_opening = self._opening_balance_total(wallet)
+            projected_balance = wallet_balance(wallet) - old_opening + new_opening
+            if projected_balance < Decimal('0.00'):
+                raise serializers.ValidationError({
+                    'opening_balance': (
+                        'Opening balance cannot be reduced below what has already been spent or transferred.'
+                    )
+                })
+
+            opening_qs = wallet.transactions.filter(
+                transaction_type=Transaction.TransactionType.OPENING
+            ).order_by('created_at')
+
+            if new_opening == Decimal('0.00'):
+                opening_qs.delete()
+            else:
+                first_opening = opening_qs.first()
+                if first_opening is not None:
+                    first_opening.amount = new_opening
+                    first_opening.save(update_fields=['amount'])
+                    opening_qs.exclude(id=first_opening.id).delete()
+                else:
+                    Transaction.objects.create(
+                        user=wallet.user,
+                        wallet=wallet,
+                        transaction_type=Transaction.TransactionType.OPENING,
+                        amount=new_opening,
+                        description='Initial wallet balance',
+                        transaction_date=wallet.created_at,
+                    )
 
         return wallet
 
@@ -158,6 +213,14 @@ class TransferSerializer(serializers.ModelSerializer):
         read_only=True
     )
 
+    fee = serializers.DecimalField(
+        max_digits=14,
+        decimal_places=2,
+        required=False,
+        default=Decimal('0.00'),
+        min_value=Decimal('0.00')
+    )
+
     class Meta:
         model = Transfer
         fields = [
@@ -167,6 +230,7 @@ class TransferSerializer(serializers.ModelSerializer):
             'to_wallet',
             'to_wallet_name',
             'amount',
+            'fee',
             'description',
             'transfer_date',
             'created_at',
@@ -179,6 +243,7 @@ class TransferSerializer(serializers.ModelSerializer):
         source = attrs['from_wallet']
         destination = attrs['to_wallet']
         amount = attrs['amount']
+        fee = attrs.get('fee', Decimal('0.00'))
 
         if source.user_id != request.user.id:
             raise serializers.ValidationError(
@@ -205,9 +270,9 @@ class TransferSerializer(serializers.ModelSerializer):
                 'Wallet currencies must match.'
             )
 
-        if amount > wallet_balance(source):
+        if amount + fee > wallet_balance(source):
             raise serializers.ValidationError(
-                'Insufficient wallet balance.'
+                'Insufficient wallet balance to cover transfer amount and fee.'
             )
 
         return attrs

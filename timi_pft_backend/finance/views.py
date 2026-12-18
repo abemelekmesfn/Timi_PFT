@@ -106,7 +106,10 @@ class TransferListCreateView(generics.ListCreateAPIView):
         # transfers from spending the same balance.
         wallets = list(
             Wallet.objects.select_for_update()
-            .filter(id__in=[source.id, destination.id])
+            .filter(
+                id__in=[source.id, destination.id],
+                user=self.request.user,
+            )
             .order_by('id')
         )
 
@@ -127,9 +130,12 @@ class TransferListCreateView(generics.ListCreateAPIView):
             raise ValidationError('Both wallets must be active.')
 
         amount = serializer.validated_data['amount']
+        fee = serializer.validated_data.get('fee', Decimal('0.00'))
 
-        if amount > wallet_balance(locked_source):
-            raise ValidationError('Insufficient wallet balance.')
+        if amount + fee > wallet_balance(locked_source):
+            raise ValidationError(
+                'Insufficient wallet balance to cover transfer amount and fee.'
+            )
 
         serializer.save(
             user=self.request.user,
@@ -173,9 +179,16 @@ class DashboardView(APIView):
             ),
         )
 
+        transfer_fees = Transfer.objects.filter(
+            user=user
+        ).aggregate(
+            fees=Coalesce(Sum('fee'), Decimal('0.00'))
+        )['fees']
+
         return Response({
             'total_balance': str(total_balance),
             'total_income': str(transaction_totals['income']),
             'total_expenses': str(transaction_totals['expenses']),
+            'total_transfer_fees': str(transfer_fees),
             'wallet_count': wallets.count(),
         })

@@ -51,6 +51,13 @@ def wallet_balance(wallet):
             ),
             Decimal('0.00')
         ),
+        fees=Coalesce(
+            Sum(
+                'fee',
+                filter=Q(from_wallet=wallet)
+            ),
+            Decimal('0.00')
+        ),
     )
 
     return (
@@ -59,4 +66,5 @@ def wallet_balance(wallet):
         - transactions['expenses']
         + transfers['incoming']
         - transfers['outgoing']
+        - transfers['fees']
     )

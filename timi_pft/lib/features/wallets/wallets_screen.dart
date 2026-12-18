@@ -19,6 +19,13 @@ class WalletsScreen extends StatelessWidget {
     );
   }
 
+  void _openEditWallet(BuildContext context, WalletModel wallet) {
+    Navigator.push(
+      context,
+      MeloPageRoute(builder: (_) => AddWalletScreen(wallet: wallet)),
+    );
+  }
+
   @override
   Widget build(BuildContext context) {
     final data = context.watch<FinanceProvider>();
@@ -216,6 +223,7 @@ class WalletsScreen extends StatelessWidget {
                         child: _WalletCard(
                           wallet: entry.value,
                           index: entry.key,
+                          onEdit: () => _openEditWallet(context, entry.value),
                         ),
                       ),
                     ),
@@ -229,8 +237,13 @@ class WalletsScreen extends StatelessWidget {
 class _WalletCard extends StatelessWidget {
   final WalletModel wallet;
   final int index;
+  final VoidCallback onEdit;
 
-  const _WalletCard({required this.wallet, required this.index});
+  const _WalletCard({
+    required this.wallet,
+    required this.index,
+    required this.onEdit,
+  });
 
   @override
   Widget build(BuildContext context) {
@@ -248,6 +261,7 @@ class _WalletCard extends StatelessWidget {
     final mutedColor = isDark ? Colors.white70 : AppColors.textSecondary;
 
     return MeloPressable(
+      onTap: onEdit,
       pressedScale: 0.985,
       child: Container(
         margin: const EdgeInsets.only(bottom: 12),
@@ -342,6 +356,24 @@ class _WalletCard extends StatelessWidget {
                       fontSize: 10.5,
                       fontWeight: FontWeight.w600,
                       letterSpacing: 0.7,
+                      color: isDark ? Colors.white : AppColors.primary,
+                    ),
+                  ),
+                ),
+                const SizedBox(width: 8),
+                GestureDetector(
+                  onTap: onEdit,
+                  child: Container(
+                    padding: const EdgeInsets.all(7),
+                    decoration: BoxDecoration(
+                      color: isDark
+                          ? Colors.white.withAlpha(18)
+                          : AppColors.emeraldSoft,
+                      borderRadius: BorderRadius.circular(10),
+                    ),
+                    child: Icon(
+                      Icons.edit_outlined,
+                      size: 16,
                       color: isDark ? Colors.white : AppColors.primary,
                     ),
                   ),

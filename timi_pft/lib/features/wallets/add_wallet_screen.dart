@@ -3,12 +3,16 @@ import 'package:provider/provider.dart';
 
 import '../../app/theme/app_theme.dart';
 import '../../core/constants/app_colors.dart';
+import '../../core/utils/currency_formatter.dart';
 import '../../core/utils/melo_icons.dart';
 import '../../core/widgets/melo_motion.dart';
+import '../../data/models/wallet_model.dart';
 import '../../providers/finance_provider.dart';
 
 class AddWalletScreen extends StatefulWidget {
-  const AddWalletScreen({super.key});
+  final WalletModel? wallet;
+
+  const AddWalletScreen({super.key, this.wallet});
 
   @override
   State<AddWalletScreen> createState() => _AddWalletScreenState();
@@ -17,14 +21,33 @@ class AddWalletScreen extends StatefulWidget {
 class _AddWalletScreenState extends State<AddWalletScreen> {
   final _formKey = GlobalKey<FormState>();
 
-  final _name = TextEditingController();
-  final _provider = TextEditingController();
-  final _balance = TextEditingController(text: '0');
+  late final TextEditingController _name;
+  late final TextEditingController _provider;
+  late final TextEditingController _balance;
 
-  String _type = 'cash';
+  late String _type;
+  late bool _isActive;
   bool _saving = false;
+  bool _deleting = false;
 
   static const _walletTypes = ['cash', 'bank', 'mobile_money', 'other'];
+
+  bool get _isEditing => widget.wallet != null;
+
+  @override
+  void initState() {
+    super.initState();
+    final existing = widget.wallet;
+    _name = TextEditingController(text: existing?.name ?? '');
+    _provider = TextEditingController(text: existing?.provider ?? '');
+    _balance = TextEditingController(
+      text: existing != null
+          ? CurrencyFormatter.formatEditable(existing.openingBalance)
+          : '0',
+    );
+    _type = existing?.walletType ?? 'cash';
+    _isActive = existing?.isActive ?? true;
+  }
 
   @override
   void dispose() {
@@ -39,12 +62,27 @@ class _AddWalletScreenState extends State<AddWalletScreen> {
 
     setState(() => _saving = true);
 
-    final success = await context.read<FinanceProvider>().addWallet(
-      name: _name.text.trim(),
-      walletType: _type,
-      provider: _provider.text.trim(),
-      openingBalance: double.parse(_balance.text),
-    );
+    final finance = context.read<FinanceProvider>();
+    final parsedBalance = double.parse(_balance.text.trim());
+
+    final bool success;
+    if (_isEditing) {
+      success = await finance.updateWallet(
+        walletId: widget.wallet!.id,
+        name: _name.text.trim(),
+        walletType: _type,
+        provider: _provider.text.trim(),
+        isActive: _isActive,
+        openingBalance: parsedBalance,
+      );
+    } else {
+      success = await finance.addWallet(
+        name: _name.text.trim(),
+        walletType: _type,
+        provider: _provider.text.trim(),
+        openingBalance: parsedBalance,
+      );
+    }
 
     if (!mounted) return;
 
@@ -53,20 +91,87 @@ class _AddWalletScreenState extends State<AddWalletScreen> {
     if (success) {
       Navigator.pop(context);
       ScaffoldMessenger.of(context).showSnackBar(
-        const SnackBar(content: Text('Wallet created successfully.')),
+        SnackBar(
+          content: Text(
+            _isEditing
+                ? 'Wallet updated successfully.'
+                : 'Wallet created successfully.',
+          ),
+        ),
       );
     } else {
-      final error = context.read<FinanceProvider>().errorMessage;
+      final error = finance.errorMessage;
       ScaffoldMessenger.of(context).showSnackBar(
-        SnackBar(content: Text(error ?? 'Could not create wallet.')),
+        SnackBar(
+          content: Text(
+            error ??
+                (_isEditing
+                    ? 'Could not update wallet.'
+                    : 'Could not create wallet.'),
+          ),
+        ),
+      );
+    }
+  }
+
+  Future<void> _deleteWallet() async {
+    final existing = widget.wallet;
+    if (existing == null) return;
+
+    final confirmed = await showDialog<bool>(
+      context: context,
+      builder: (dialogContext) => AlertDialog(
+        title: const Text('Delete wallet?'),
+        content: Text(
+          'Delete "${existing.name}"? Wallets with transactions or transfers cannot be deleted — you can mark them inactive instead.',
+        ),
+        actions: [
+          TextButton(
+            onPressed: () => Navigator.pop(dialogContext, false),
+            child: const Text('Cancel'),
+          ),
+          ElevatedButton(
+            style: ElevatedButton.styleFrom(
+              backgroundColor: AppColors.black,
+              foregroundColor: Colors.white,
+              minimumSize: const Size(96, 42),
+            ),
+            onPressed: () => Navigator.pop(dialogContext, true),
+            child: const Text('Delete'),
+          ),
+        ],
+      ),
+    );
+
+    if (confirmed != true || !mounted) return;
+
+    setState(() => _deleting = true);
+    final finance = context.read<FinanceProvider>();
+    final success = await finance.deleteWallet(existing.id);
+
+    if (!mounted) return;
+    setState(() => _deleting = false);
+
+    if (success) {
+      Navigator.pop(context);
+      ScaffoldMessenger.of(
+        context,
+      ).showSnackBar(const SnackBar(content: Text('Wallet deleted.')));
+    } else {
+      ScaffoldMessenger.of(context).showSnackBar(
+        SnackBar(
+          content: Text(finance.errorMessage ?? 'Could not delete wallet.'),
+        ),
       );
     }
   }
 
   @override
   Widget build(BuildContext context) {
+    final busy = _saving || _deleting;
+
     return Scaffold(
-      appBar: AppBar(title: const Text('Add wallet')),
+      appBar: AppBar(title: Text(_isEditing ? 'Edit wallet' : 'Add wallet')),
       body: Form(
         key: _formKey,
         child: ListView(
@@ -111,7 +216,9 @@ class _AddWalletScreenState extends State<AddWalletScreen> {
                         crossAxisAlignment: CrossAxisAlignment.start,
                         children: [
                           Text(
-                            'New ${MeloIcons.walletTypeLabel(_type)} Wallet',
+                            _isEditing
+                                ? 'Edit ${MeloIcons.walletTypeLabel(_type)} Wallet'
+                                : 'New ${MeloIcons.walletTypeLabel(_type)} Wallet',
                             style: const TextStyle(
                               color: Colors.white,
                               fontWeight: FontWeight.w600,
@@ -119,9 +226,11 @@ class _AddWalletScreenState extends State<AddWalletScreen> {
                             ),
                           ),
                           const SizedBox(height: 2),
-                          const Text(
-                            'Set an optional opening balance in ETB.',
-                            style: TextStyle(
+                          Text(
+                            _isEditing
+                                ? 'Fix wallet name, provider, status, or opening balance.'
+                                : 'Set an optional opening balance in ETB.',
+                            style: const TextStyle(
                               color: Colors.white70,
                               fontSize: 12.5,
                             ),
@@ -214,7 +323,7 @@ class _AddWalletScreenState extends State<AddWalletScreen> {
                     TextFormField(
                       controller: _provider,
                       decoration: const InputDecoration(
-                        labelText: 'Provider (optional)',
+                        labelText: 'Provider / account note (optional)',
                         hintText: 'CBE, Telebirr, Awash...',
                         prefixIcon: Icon(Icons.business_outlined),
                       ),
@@ -234,7 +343,7 @@ class _AddWalletScreenState extends State<AddWalletScreen> {
                         prefixIcon: Icon(Icons.payments_outlined),
                       ),
                       validator: (value) {
-                        final amount = double.tryParse(value ?? '');
+                        final amount = double.tryParse((value ?? '').trim());
 
                         if (amount == null || !amount.isFinite || amount < 0) {
                           return 'Enter a valid opening balance';
@@ -243,6 +352,31 @@ class _AddWalletScreenState extends State<AddWalletScreen> {
                         return null;
                       },
                     ),
+
+                    if (_isEditing) ...[
+                      const SizedBox(height: 12),
+                      SwitchListTile(
+                        contentPadding: EdgeInsets.zero,
+                        title: const Text(
+                          'Active wallet',
+                          style: TextStyle(
+                            fontSize: 14.5,
+                            fontWeight: FontWeight.w600,
+                            color: AppColors.textPrimary,
+                          ),
+                        ),
+                        subtitle: const Text(
+                          'Inactive wallets stay in history without accepting new activity.',
+                          style: TextStyle(
+                            fontSize: 12,
+                            color: AppColors.textSecondary,
+                          ),
+                        ),
+                        value: _isActive,
+                        activeColor: AppColors.primary,
+                        onChanged: (value) => setState(() => _isActive = value),
+                      ),
+                    ],
                   ],
                 ),
               ),
@@ -253,7 +387,7 @@ class _AddWalletScreenState extends State<AddWalletScreen> {
             MeloReveal(
               delayMs: 85,
               child: MeloPressable(
-                onTap: _saving ? null : _save,
+                onTap: busy ? null : _save,
                 child: SizedBox(
                   height: 54,
                   child: ElevatedButton(
@@ -261,7 +395,7 @@ class _AddWalletScreenState extends State<AddWalletScreen> {
                       backgroundColor: AppColors.primary,
                       foregroundColor: Colors.white,
                     ),
-                    onPressed: _saving ? null : _save,
+                    onPressed: busy ? null : _save,
                     child: _saving
                         ? const SizedBox(
                             width: 22,
@@ -271,11 +405,34 @@ class _AddWalletScreenState extends State<AddWalletScreen> {
                               color: Colors.white,
                             ),
                           )
-                        : const Text('Create wallet'),
+                        : Text(_isEditing ? 'Save changes' : 'Create wallet'),
                   ),
                 ),
               ),
             ),
+
+            if (_isEditing) ...[
+              const SizedBox(height: 12),
+              OutlinedButton.icon(
+                style: OutlinedButton.styleFrom(
+                  minimumSize: const Size.fromHeight(50),
+                  foregroundColor: AppColors.expense,
+                  side: const BorderSide(color: AppColors.border),
+                  shape: RoundedRectangleBorder(
+                    borderRadius: BorderRadius.circular(16),
+                  ),
+                ),
+                onPressed: busy ? null : _deleteWallet,
+                icon: _deleting
+                    ? const SizedBox(
+                        width: 18,
+                        height: 18,
+                        child: CircularProgressIndicator(strokeWidth: 2),
+                      )
+                    : const Icon(Icons.delete_outline_rounded),
+                label: const Text('Delete wallet'),
+              ),
+            ],
           ],
         ),
       ),
